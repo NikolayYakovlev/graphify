@@ -3833,7 +3833,16 @@ def _python_receiver_shadow_checker(root, source: bytes, *, module_bindings=None
         if node.type in {"tuple_pattern", "list_pattern", "pattern_list",
                          "parenthesized_expression", "as_pattern_target"}:
             return all(target_names(c, names) for c in node.named_children)
-        if node.type in {"attribute", "subscript"}:
+        if node.type == "subscript":
+            # `mod.environ['x'] = ...` mutates an object the receiver holds: it
+            # rebinds no name and replaces no attribute of the receiver. Through
+            # `mod.__dict__[...]` it does replace an attribute, as `mod.x = ...`.
+            value = node.child_by_field_name("value")
+            if (value is not None and value.type == "attribute"
+                    and _read_text(value.child_by_field_name("attribute"), source) == "__dict__"):
+                return target_names(value, names)
+            return True
+        if node.type == "attribute":
             return target_names(node.child_by_field_name("object") or node.named_children[0], names)
         return False
 
