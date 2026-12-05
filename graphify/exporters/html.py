@@ -249,7 +249,7 @@ const nodesDS = new vis.DataSet(RAW_NODES.map((n, i) => ({{
   x: 30 * Math.sqrt(i) * Math.cos(i * 2.4),
   y: 30 * Math.sqrt(i) * Math.sin(i * 2.4),
   community: n.community, community_name: n.community_name,
-  source_file: n.source_file, file_type: n.file_type, degree: n.degree,
+  source_file: n.source_file, source_location: n.source_location, file_type: n.file_type, degree: n.degree,
   member_count: n.member_count,
 }})));
 
@@ -346,7 +346,9 @@ function showInfo(nodeId) {{
   }}
   html += `<div class="field">Community: ${{esc(n.community_name || '')}}</div>`;
   if (!isMetaNode) {{
-    html += `<div class="field">Source: ${{esc(n.source_file || '-')}}</div>`;
+    // `L42` (or the start of `L42-L50`) becomes `path:42`, the form editors open
+    const line = /^L([0-9]+)/.exec(n.source_location || '');
+    html += `<div class="field">Source: ${{esc(n.source_file || '-')}}${{line && n.source_file ? ':' + line[1] : ''}}</div>`;
   }} else if (n.member_count !== undefined && n.member_count !== null) {{
     html += `<div class="field">Members: ${{esc(n.member_count)}}</div>`;
   }}
@@ -744,6 +746,10 @@ def to_html(
             "file_type": data.get("file_type", ""),
             "degree": deg,
         }
+        # Line of the declaration (`L42`) for the info panel's `Source: path:42`;
+        # only when known, so nodes without it keep the exact prior dict shape.
+        if data.get("source_location"):
+            node["source_location"] = sanitize_label(str(data["source_location"]))
         if member_counts:
             node["member_count"] = member_counts.get(cid, len(communities.get(cid, [])))
         # Conditional learning fields — only present for annotated nodes, so

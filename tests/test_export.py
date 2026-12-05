@@ -1632,6 +1632,29 @@ def test_to_html_show_info_runtime_renders_node_fields(tmp_path):
     assert "Source: -" not in info_html
 
 
+def test_to_html_show_info_runtime_appends_source_line(tmp_path):
+    """Source: shows the declaration line as `path:42`, the form editors and
+    terminals open; the start of a range `L42-L50` likewise. A node without
+    source_location keeps the bare path, and the node dict gains no key."""
+    import networkx as nx
+    G = nx.Graph()
+    G.add_node("n_fn", label="fn()", file_type="code", source_file="src/sample.py", source_location="L42")
+    G.add_node("n_range", label="Block", file_type="code", source_file="src/other.py", source_location="L7-L9")
+    G.add_node("n_file", label="readme.md", file_type="document", source_file="doc/readme.md")
+    G.add_edge("n_fn", "n_range", relation="calls", confidence="EXTRACTED")
+    G.add_edge("n_fn", "n_file", relation="references", confidence="EXTRACTED")
+
+    out = tmp_path / "graph.html"
+    to_html(G, {0: ["n_fn", "n_range", "n_file"]}, str(out), community_labels={0: "Core"})
+    content = out.read_text(encoding="utf-8")
+
+    assert '<div class="field">Source: src/sample.py:42</div>' in _run_node_info_harness(content, "n_fn")
+    assert '<div class="field">Source: src/other.py:7</div>' in _run_node_info_harness(content, "n_range")
+    assert '<div class="field">Source: doc/readme.md</div>' in _run_node_info_harness(content, "n_file")
+    raw = json.loads(re.search(r"const RAW_NODES = (\[.*?\]);", content, re.S).group(1))
+    assert "source_location" not in next(n for n in raw if n["id"] == "n_file")
+
+
 def test_to_html_aggregated_community_nodes_runtime(tmp_path):
     """#3914: Execute showInfo in Node.js for an aggregated community node.
     Community meta-nodes have no file_type/source_file and must not display
