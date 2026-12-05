@@ -70,6 +70,30 @@ def test_external_plain_import_member_call_targets_module(
     assert not any("_python_receiver_shadowed" in item for item in result["nodes"] + result["edges"])
 
 
+@pytest.mark.parametrize("mutation", [
+    "requests.environ['x'] = 'a'\n",
+    "requests.environ['x'] += 'a'\n",
+    "if flag:\n    requests.environ['x'] += 'a'\n",
+    "def setup():\n    requests.environ['x'] = 'a'\n",
+    "requests.registry[0].name = 'a'\n",
+    "a, requests.registry[0] = 1, 2\n",
+    "del requests.registry[0]\n",
+])
+def test_external_module_item_assignment_does_not_shadow_receiver(tmp_path: Path, mutation: str):
+    # `os.environ['PATH'] += ...` mutates an object the module holds; it neither
+    # rebinds the module name nor replaces the called attribute.
+    source = _write(tmp_path / "caller.py", (
+        "import requests\n"
+        f"{mutation}\n"
+        "def fetch():\n"
+        "    return requests.get('/data')\n"
+    ))
+    result = extract([source], cache_root=tmp_path)
+    caller = _node_id(result, "fetch()", "caller.py")
+    calls = [e for e in result["edges"] if e["relation"] == "calls" and e["target"] == "requests"]
+    assert [e["source"] for e in calls] == [caller]
+
+
 @pytest.mark.parametrize("body", [
     "def fetch(requests):\n    return requests.get()\n",
     "def fetch(*, requests=None):\n    return requests.get()\n",
@@ -111,6 +135,8 @@ def test_external_plain_import_member_call_targets_module(
     "def fetch():\n    setattr(requests, 'get', other)\n    return requests.get()\n",
     "def fetch():\n    delattr(requests, 'get')\n    return requests.get()\n",
     "def mutate():\n    global requests\n    requests = other\ndef fetch():\n    return requests.get()\n",
+    "requests.__dict__['get'] = other\ndef fetch():\n    return requests.get()\n",
+    "def fetch():\n    requests.__dict__['get'] = other\n    return requests.get()\n",
     "import requests\ndef fetch():\n    return requests.get()\n",
     "import other as requests\ndef fetch():\n    return requests.get()\n",
 ])
