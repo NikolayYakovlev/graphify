@@ -70,6 +70,41 @@ def test_external_plain_import_member_call_targets_module(
     assert not any("_python_receiver_shadowed" in item for item in result["nodes"] + result["edges"])
 
 
+@pytest.mark.parametrize("scope_statement", [
+    "def bump():\n    global counter\n    counter += 1\n",
+    "def outer():\n    count = 0\n    def inner():\n        nonlocal count\n        count += 1\n    return inner\n",
+    "global counter\ncounter = 1\n",
+])
+def test_global_or_nonlocal_of_another_name_keeps_external_call(tmp_path: Path, scope_statement: str):
+    # `global counter` rebinds `counter` only and `nonlocal count` stays inside a
+    # function: neither may hide `requests` in the rest of the file.
+    source = _write(tmp_path / "caller.py", (
+        "import requests\n"
+        f"{scope_statement}\n"
+        "def fetch():\n"
+        "    return requests.get('/data')\n"
+    ))
+    result = extract([source], cache_root=tmp_path)
+    caller = _node_id(result, "fetch()", "caller.py")
+    calls = [e for e in result["edges"] if e["relation"] == "calls" and e["target"] == "requests"]
+    assert [e["source"] for e in calls] == [caller]
+
+
+def test_scope_declaring_another_name_keeps_its_own_external_call(tmp_path: Path):
+    # The declaring scope used to drop every external call made from it.
+    source = _write(tmp_path / "caller.py", (
+        "import requests\n"
+        "def fetch():\n"
+        "    global counter\n"
+        "    counter = 1\n"
+        "    return requests.get('/data')\n"
+    ))
+    result = extract([source], cache_root=tmp_path)
+    caller = _node_id(result, "fetch()", "caller.py")
+    calls = [e for e in result["edges"] if e["relation"] == "calls" and e["target"] == "requests"]
+    assert [e["source"] for e in calls] == [caller]
+
+
 @pytest.mark.parametrize("body", [
     "def fetch(requests):\n    return requests.get()\n",
     "def fetch(*, requests=None):\n    return requests.get()\n",
@@ -111,6 +146,8 @@ def test_external_plain_import_member_call_targets_module(
     "def fetch():\n    setattr(requests, 'get', other)\n    return requests.get()\n",
     "def fetch():\n    delattr(requests, 'get')\n    return requests.get()\n",
     "def mutate():\n    global requests\n    requests = other\ndef fetch():\n    return requests.get()\n",
+    "global requests\nrequests = other\ndef fetch():\n    return requests.get()\n",
+    "def outer():\n    def fetch():\n        nonlocal requests\n        return requests.get()\n",
     "import requests\ndef fetch():\n    return requests.get()\n",
     "import other as requests\ndef fetch():\n    return requests.get()\n",
 ])

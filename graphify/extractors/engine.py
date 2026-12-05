@@ -3802,14 +3802,19 @@ def _python_receiver_shadow_checker(root, source: bytes, *, module_bindings=None
     # A nested function can mutate module/captured bindings later. Dynamic
     # namespace operations can also replace an import without an assignment AST.
     dynamic_binding = False
+    # `global x` in a nested scope rebinds module-level `x` only: it shadows that
+    # name, not the whole module. `nonlocal x` never reaches the module scope; in
+    # the declaring scope both shadow the declared names only (see `facts`).
+    global_names: set[str] = set()
     pending = [root]
     while pending:
         candidate = pending.pop()
+        if candidate.type == "global_statement":
+            global_names.update(_read_text(c, source) for c in candidate.named_children
+                                if c.type == "identifier")
+            continue
         # Namespace mutators can be called directly, qualified, or saved under
         # an alias. Reject references as well as calls, including imported aliases.
-        if candidate.type in {"global_statement", "nonlocal_statement"}:
-            dynamic_binding = True
-            break
         if candidate.type == "identifier":
             # Matched as bytes, and only for an identifier whose length is one
             # of the seven names': this scan visits every named node in the
@@ -3867,6 +3872,8 @@ def _python_receiver_shadow_checker(root, source: bytes, *, module_bindings=None
                       or (scope.type == "module" and dynamic_binding))
         if scope.type in {"function_definition", "lambda"}:
             bound.update(_python_param_names(scope.child_by_field_name("parameters"), source))
+        if scope.type == "module":
+            bound.update(global_names)
 
         def bind_names(node, names) -> None:
             # A module-instance query supplies the exact declaration/assignment
@@ -3889,7 +3896,13 @@ def _python_receiver_shadow_checker(root, source: bytes, *, module_bindings=None
                     continue
                 if kind == "lambda":
                     continue
-                if kind in {"global_statement", "nonlocal_statement", "match_statement", "ERROR"}:
+                if kind in {"global_statement", "nonlocal_statement"}:
+                    # The declared names may be rebound from this scope: they
+                    # shadow, other names in the scope keep resolving.
+                    bind_names(child, [_read_text(c, source) for c in child.named_children
+                                       if c.type == "identifier"])
+                    continue
+                if kind in {"match_statement", "ERROR"}:
                     unsafe = True
                     continue
                 if kind in {"import_statement", "import_from_statement"}:
